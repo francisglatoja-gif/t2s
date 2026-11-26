@@ -1,0 +1,6 @@
+{
+  "name": "Cadence",
+  "description": "Expressive text-to-speech, voice design, and multi-speaker dialogue studio.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

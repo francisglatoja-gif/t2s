@@ -1,0 +1,119 @@
+{
+  "entities": {
+    "PublicVoice": {
+      "title": "PublicVoice",
+      "description": "A user-created or cloned voice persona published for public synthesis and auditioning.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the custom or cloned voice.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "baseVoice": {
+          "type": "string",
+          "description": "Underlying Gemini acoustic voice model.",
+          "enum": ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]
+        },
+        "gender": {
+          "type": "string",
+          "description": "Vocal gender classification.",
+          "enum": ["Female", "Male"]
+        },
+        "timbre": {
+          "type": "string",
+          "description": "Short acoustic timbre descriptor.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "register": {
+          "type": "string",
+          "description": "Pitch register label.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "useCase": {
+          "type": "string",
+          "description": "Intended voice category or application.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "accentTone": {
+          "type": "string",
+          "description": "Visual avatar color accent token.",
+          "enum": ["slate", "stone", "ink", "sage", "bronze", "indigo"]
+        },
+        "description": {
+          "type": "string",
+          "description": "Short public description of the voice persona.",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "defaultStyle": {
+          "type": "string",
+          "description": "Vocal direction prompt applied during speech synthesis.",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "auditionText": {
+          "type": "string",
+          "description": "Sample line spoken when auditioning the voice.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "isCloned": {
+          "type": "boolean",
+          "description": "Whether the voice was derived from an audio sample recording."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Visibility flag allowing anyone to browse and use this voice."
+        },
+        "sampleDurationSeconds": {
+          "type": "number",
+          "description": "Duration in seconds of the original recording for cloned voices."
+        },
+        "creatorUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the creator when signed in, or 'guest' for anonymous studio creations.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "creatorName": {
+          "type": "string",
+          "description": "Optional non-PII studio display name of the voice creator.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the voice was published."
+        }
+      },
+      "required": [
+        "name",
+        "baseVoice",
+        "gender",
+        "timbre",
+        "register",
+        "useCase",
+        "accentTone",
+        "description",
+        "defaultStyle",
+        "auditionText",
+        "isCloned",
+        "isPublic",
+        "creatorUid",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/public_voices/{voiceId}": {
+      "schema": { "$ref": "#/entities/PublicVoice" },
+      "description": "Globally accessible catalog of user-generated custom and cloned voices."
+    }
+  }
+}

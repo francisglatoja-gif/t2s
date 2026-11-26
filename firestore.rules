@@ -1,0 +1,127 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidBaseVoice(val) {
+      return val is string && val in ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'];
+    }
+
+    function isValidGender(val) {
+      return val is string && val in ['Female', 'Male'];
+    }
+
+    function isValidAccentTone(val) {
+      return val is string && val in ['slate', 'stone', 'ink', 'sage', 'bronze', 'indigo'];
+    }
+
+    function isValidPublicVoice(data) {
+      return data.keys().hasAll([
+        'name',
+        'baseVoice',
+        'gender',
+        'timbre',
+        'register',
+        'useCase',
+        'accentTone',
+        'description',
+        'defaultStyle',
+        'auditionText',
+        'isCloned',
+        'isPublic',
+        'creatorUid',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'name',
+        'baseVoice',
+        'gender',
+        'timbre',
+        'register',
+        'useCase',
+        'accentTone',
+        'description',
+        'defaultStyle',
+        'auditionText',
+        'isCloned',
+        'isPublic',
+        'sampleDurationSeconds',
+        'creatorUid',
+        'creatorName',
+        'createdAt'
+      ]) &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+      isValidBaseVoice(data.baseVoice) &&
+      isValidGender(data.gender) &&
+      data.timbre is string && data.timbre.size() >= 1 && data.timbre.size() <= 80 &&
+      data.register is string && data.register.size() >= 1 && data.register.size() <= 40 &&
+      data.useCase is string && data.useCase.size() >= 1 && data.useCase.size() <= 60 &&
+      isValidAccentTone(data.accentTone) &&
+      data.description is string && data.description.size() >= 1 && data.description.size() <= 400 &&
+      data.defaultStyle is string && data.defaultStyle.size() >= 1 && data.defaultStyle.size() <= 400 &&
+      data.auditionText is string && data.auditionText.size() >= 1 && data.auditionText.size() <= 300 &&
+      data.isCloned is bool &&
+      data.isPublic is bool &&
+      data.creatorUid is string && data.creatorUid.size() >= 1 && data.creatorUid.size() <= 128 &&
+      data.createdAt is timestamp &&
+      (!('sampleDurationSeconds' in data) || (data.sampleDurationSeconds is number && data.sampleDurationSeconds >= 1 && data.sampleDurationSeconds <= 120)) &&
+      (!('creatorName' in data) || (data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 60));
+    }
+
+    match /public_voices/{voiceId} {
+      allow get: if isValidId(voiceId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+
+      allow create: if isValidId(voiceId) &&
+        isValidPublicVoice(incoming()) &&
+        incoming().isPublic == true &&
+        incoming().createdAt == request.time &&
+        (
+          (isSignedIn() && incoming().creatorUid == request.auth.uid) ||
+          (!isSignedIn() && incoming().creatorUid == 'guest')
+        );
+
+      allow update: if isValidId(voiceId) &&
+        isVerifiedUser() &&
+        existing().creatorUid == request.auth.uid &&
+        isValidPublicVoice(incoming()) &&
+        incoming().creatorUid == existing().creatorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'timbre',
+          'description',
+          'defaultStyle',
+          'auditionText',
+          'isPublic'
+        ]);
+
+      allow delete: if isValidId(voiceId) &&
+        isVerifiedUser() &&
+        existing().creatorUid == request.auth.uid;
+    }
+  }
+}
