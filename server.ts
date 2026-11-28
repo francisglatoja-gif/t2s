@@ -61,7 +61,7 @@ function formatApiError(err: unknown): { status: number; message: string } {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: "10mb" }));
+  app.use(express.json({ limit: "25mb" }));
 
   // Unary single-speaker TTS -> returns complete WAV file as base64
   app.post("/api/tts/generate", async (req: Request, res: Response) => {
@@ -317,24 +317,70 @@ async function startServer() {
     }
   });
 
-  // Analyze a recorded 30s voice sample to extract a cloned voice design profile
+  // Analyze a recorded or uploaded (MP3/WAV/etc.) voice sample to extract a cloned voice design profile
   app.post("/api/voices/analyze-sample", async (req: Request, res: Response) => {
     try {
-      const { audioBase64, mimeType, name } = req.body as {
+      const { audioBase64, mimeType, name, fileName } = req.body as {
         audioBase64?: string;
         mimeType?: string;
         name?: string;
+        fileName?: string;
       };
 
       if (!audioBase64 || typeof audioBase64 !== "string") {
-        res.status(400).json({ error: "Recorded audio sample is required." });
+        res.status(400).json({ error: "Recorded or uploaded audio sample is required." });
         return;
       }
 
-      const cleanMime =
-        typeof mimeType === "string" && mimeType.startsWith("audio/")
-          ? mimeType
-          : "audio/wav";
+      const rawMime =
+        typeof mimeType === "string"
+          ? mimeType.toLowerCase().split(";")[0].trim()
+          : "";
+      const lowerFileName =
+        typeof fileName === "string" ? fileName.toLowerCase().trim() : "";
+
+      const mimeAliasMap: Record<string, string> = {
+        "audio/mpeg": "audio/mp3",
+        "audio/mp3": "audio/mp3",
+        "audio/x-mpeg": "audio/mp3",
+        "audio/mpeg3": "audio/mp3",
+        "audio/x-mpeg-3": "audio/mp3",
+        "audio/wav": "audio/wav",
+        "audio/x-wav": "audio/wav",
+        "audio/wave": "audio/wav",
+        "audio/aiff": "audio/aiff",
+        "audio/x-aiff": "audio/aiff",
+        "audio/aac": "audio/aac",
+        "audio/ogg": "audio/ogg",
+        "audio/flac": "audio/flac",
+        "audio/x-flac": "audio/flac",
+        "audio/webm": "audio/webm",
+        "audio/mp4": "audio/mp4",
+        "audio/m4a": "audio/mp4",
+        "audio/x-m4a": "audio/mp4",
+      };
+
+      let cleanMime = mimeAliasMap[rawMime];
+      if (!cleanMime) {
+        if (lowerFileName.endsWith(".mp3")) {
+          cleanMime = "audio/mp3";
+        } else if (lowerFileName.endsWith(".m4a") || lowerFileName.endsWith(".mp4")) {
+          cleanMime = "audio/mp4";
+        } else if (lowerFileName.endsWith(".ogg")) {
+          cleanMime = "audio/ogg";
+        } else if (lowerFileName.endsWith(".flac")) {
+          cleanMime = "audio/flac";
+        } else if (lowerFileName.endsWith(".aac")) {
+          cleanMime = "audio/aac";
+        } else if (lowerFileName.endsWith(".webm")) {
+          cleanMime = "audio/webm";
+        } else if (rawMime.startsWith("audio/")) {
+          cleanMime = rawMime;
+        } else {
+          cleanMime = "audio/wav";
+        }
+      }
+
       const profileName =
         typeof name === "string" && name.trim() ? name.trim() : "Cloned Voice";
 

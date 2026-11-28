@@ -173,13 +173,24 @@ export async function trimWavBlob(
   }
 }
 
+export async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 /**
- * Decodes any browser-recorded audio Blob (webm/ogg/mp4/wav) and resamples it to
- * compact 16kHz mono 16-bit WAV base64 for server-side voice analysis.
+ * Decodes browser-recorded or uploaded audio (mp3/webm/ogg/mp4/wav) and resamples it to
+ * compact 16kHz mono 16-bit WAV base64 (capped to maxDurationSeconds) for voice analysis.
  */
 export async function blobToMonoWavBase64(
   blob: Blob,
-  targetRate = 16000
+  targetRate = 16000,
+  maxDurationSeconds = 60
 ): Promise<string> {
   const AudioCtx =
     window.AudioContext ||
@@ -190,16 +201,17 @@ export async function blobToMonoWavBase64(
   try {
     const arrayBuffer = await blob.arrayBuffer();
     const decoded = await ctx.decodeAudioData(arrayBuffer);
+    const clipDuration = Math.min(decoded.duration, maxDurationSeconds);
 
     const offline = new OfflineAudioContext(
       1,
-      Math.max(1, Math.ceil(decoded.duration * targetRate)),
+      Math.max(1, Math.ceil(clipDuration * targetRate)),
       targetRate
     );
     const source = offline.createBufferSource();
     source.buffer = decoded;
     source.connect(offline.destination);
-    source.start(0);
+    source.start(0, 0, clipDuration);
 
     const rendered = await offline.startRendering();
     const channelData = rendered.getChannelData(0);
@@ -212,15 +224,52 @@ export async function blobToMonoWavBase64(
     }
 
     const wavBlob = pcmToWavBlob(pcmBytes, targetRate, 1, 16);
-    const wavBytes = new Uint8Array(await wavBlob.arrayBuffer());
-    let binary = "";
-    const chunkSize = 0x8000;
-    for (let i = 0; i < wavBytes.length; i += chunkSize) {
-      binary += String.fromCharCode(...wavBytes.subarray(i, i + chunkSize));
-    }
-    return btoa(binary);
+    return await blobToBase64(wavBlob);
   } finally {
     await ctx.close().catch(() => undefined);
+  }
+}
+
+export function isMp3FileOrBlob(blob: Blob, fileName?: string): boolean {
+  const lowerName = (fileName || (blob instanceof File ? blob.name : "")).toLowerCase();
+  const mime = (blob.type || "").toLowerCase().split(";")[0].trim();
+  return (
+    lowerName.endsWith(".mp3") ||
+    mime === "audio/mpeg" ||
+    mime === "audio/mp3" ||
+    mime === "audio/x-mpeg" ||
+    mime === "audio/mpeg3" ||
+    mime === "audio/x-mpeg-3"
+  );
+}
+
+/**
+ * Prepares a recorded or uploaded audio sample for server-side Gemini voice analysis.
+ * MP3 files under 12 MB are sent natively as audio/mp3 to preserve fidelity and avoid
+ * oversized WAV expansion; other formats are resampled to compact 16kHz mono WAV with
+ * a raw fallback if browser decoding fails.
+ */
+export async function prepareVoiceSampleForAnalysis(
+  blob: Blob,
+  fileName?: string
+): Promise<{ audioBase64: string; mimeType: string }> {
+  const resolvedName = fileName || (blob instanceof File ? blob.name : "");
+  const isMp3 = isMp3FileOrBlob(blob, resolvedName);
+
+  if (isMp3 && blob.size <= 12 * 1024 * 1024) {
+    const audioBase64 = await blobToBase64(blob);
+    return { audioBase64, mimeType: "audio/mp3" };
+  }
+
+  try {
+    const wavBase64 = await blobToMonoWavBase64(blob, 16000, 60);
+    return { audioBase64: wavBase64, mimeType: "audio/wav" };
+  } catch {
+    const rawBase64 = await blobToBase64(blob);
+    const normalizedMime = isMp3
+      ? "audio/mp3"
+      : (blob.type || "audio/wav").split(";")[0].trim() || "audio/wav";
+    return { audioBase64: rawBase64, mimeType: normalizedMime };
   }
 }
 

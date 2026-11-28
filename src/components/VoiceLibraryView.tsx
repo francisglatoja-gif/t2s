@@ -429,7 +429,7 @@ export function VoiceLibraryView({
                   className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-[#A1A7B3] hover:text-[#E09F3E] hover:underline"
                 >
                   <Mic className="w-3 h-3" />
-                  <span>Or clone from a 30-second mic recording</span>
+                  <span>Or clone from an MP3 upload or 30s mic recording</span>
                 </button>
               </div>
               <button

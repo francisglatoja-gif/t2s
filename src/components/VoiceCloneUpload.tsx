@@ -11,9 +11,10 @@ import {
 } from "lucide-react";
 import type { BaseVoiceName, VoiceProfile } from "../types/tts";
 import {
-  blobToMonoWavBase64,
   decodeAudioDurationAndPeaks,
   formatTime,
+  isMp3FileOrBlob,
+  prepareVoiceSampleForAnalysis,
 } from "../utils/audio";
 
 interface VoiceCloneUploadProps {
@@ -42,6 +43,9 @@ export function VoiceCloneUpload({
   );
 
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  const [sampleSource, setSampleSource] = useState<"recording" | "upload" | null>(null);
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [sampleDuration, setSampleDuration] = useState(0);
   const [samplePeaks, setSamplePeaks] = useState<number[]>([]);
@@ -105,14 +109,20 @@ export function VoiceCloneUpload({
 
   if (!isOpen) return null;
 
-  const processCapturedBlob = async (blob: Blob) => {
+  const processCapturedBlob = async (
+    blob: Blob,
+    source: "recording" | "upload",
+    fileName?: string
+  ) => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     const url = URL.createObjectURL(blob);
     setRecordedBlob(blob);
+    setSampleSource(source);
+    setUploadedFileName(fileName || null);
     setPreviewUrl(url);
 
     const { duration, peaks } = await decodeAudioDurationAndPeaks(blob, 48);
-    setSampleDuration(duration || elapsedSeconds);
+    setSampleDuration(duration || (source === "recording" ? elapsedSeconds : 0));
     setSamplePeaks(peaks);
   };
 
@@ -153,7 +163,7 @@ export function VoiceCloneUpload({
         });
         stopRecordingResources();
         if (blob.size > 0) {
-          await processCapturedBlob(blob);
+          await processCapturedBlob(blob, "recording");
         }
       };
 
@@ -225,16 +235,51 @@ export function VoiceCloneUpload({
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const isSupportedAudioFile = (file: File): boolean => {
+    if (isMp3FileOrBlob(file, file.name)) return true;
+    if (file.type && file.type.startsWith("audio/")) return true;
+    return /\.(mp3|wav|m4a|ogg|webm|flac|aac|aiff|mp4)$/i.test(file.name);
+  };
+
+  const acceptUploadedFile = async (file: File) => {
     setErrorMessage(null);
+    if (!isSupportedAudioFile(file)) {
+      setErrorMessage(
+        "Unsupported file format. Please upload an MP3, WAV, M4A, OGG, FLAC, or WebM audio clip."
+      );
+      return;
+    }
     if (file.size > 15 * 1024 * 1024) {
       setErrorMessage("Audio file must be under 15 MB.");
       return;
     }
-    await processCapturedBlob(file);
+    if (!voiceName.trim()) {
+      const cleanedName = file.name
+        .replace(/\.[^.]+$/, "")
+        .replace(/[_-]+/g, " ")
+        .trim();
+      if (cleanedName) {
+        setVoiceName(cleanedName.slice(0, 60));
+      }
+    }
+    await processCapturedBlob(file, "upload", file.name);
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await acceptUploadedFile(file);
     e.target.value = "";
+  };
+
+  const handleFileDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    if (isRecording) return;
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      await acceptUploadedFile(file);
+    }
   };
 
   const togglePreviewPlay = async () => {
@@ -255,6 +300,8 @@ export function VoiceCloneUpload({
     }
     setIsPlayingPreview(false);
     setRecordedBlob(null);
+    setSampleSource(null);
+    setUploadedFileName(null);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
     setSampleDuration(0);
@@ -272,18 +319,23 @@ export function VoiceCloneUpload({
     setErrorMessage(null);
 
     try {
-      const wavBase64 = await blobToMonoWavBase64(recordedBlob, 16000);
+      const { audioBase64, mimeType } = await prepareVoiceSampleForAnalysis(
+        recordedBlob,
+        uploadedFileName || undefined
+      );
       const response = await fetch("/api/voices/analyze-sample", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          audioBase64: wavBase64,
-          mimeType: "audio/wav",
+          audioBase64,
+          mimeType,
           name: cleanName,
+          fileName: uploadedFileName || undefined,
         }),
       });
 
-      const payload = (await response.json()) as {
+      const rawText = await response.text();
+      let payload: {
         baseVoice?: BaseVoiceName;
         gender?: "Female" | "Male";
         register?: string;
@@ -291,10 +343,20 @@ export function VoiceCloneUpload({
         styleDirection?: string;
         auditionText?: string;
         error?: string;
-      };
+      } = {};
+      try {
+        payload = rawText ? (JSON.parse(rawText) as typeof payload) : {};
+      } catch {
+        payload = {};
+      }
 
       if (!response.ok) {
-        throw new Error(payload.error || "Unable to analyze voice sample.");
+        throw new Error(
+          payload.error ||
+            (response.status === 413
+              ? "Audio file is too large to analyze. Please use a shorter clip under 15 MB."
+              : "Unable to analyze voice sample.")
+        );
       }
 
       const clonedProfile: VoiceProfile = {
@@ -355,10 +417,10 @@ export function VoiceCloneUpload({
               id="voice-clone-title"
               className="text-base font-semibold text-[#ECEDF0]"
             >
-              Clone Voice from Recording
+              Clone Voice from Audio
             </h2>
             <p className="text-xs text-[#717784] mt-0.5">
-              Record up to 30 seconds via microphone to extract your vocal profile
+              Record up to 30 seconds via microphone or upload an MP3/audio file to extract a vocal profile
             </p>
           </div>
           <button
@@ -407,12 +469,28 @@ export function VoiceCloneUpload({
           </div>
 
           {/* Recorder / Captured Preview Box */}
-          <div className="rounded-xl border border-[#2A2D35] bg-[#16171B] p-4 flex flex-col gap-4">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!isRecording && !recordedBlob) setIsDraggingFile(true);
+            }}
+            onDragLeave={() => setIsDraggingFile(false)}
+            onDrop={handleFileDrop}
+            className={`rounded-xl border bg-[#16171B] p-4 flex flex-col gap-4 transition-colors ${
+              isDraggingFile
+                ? "border-[#E09F3E] bg-[#1E1C18]"
+                : "border-[#2A2D35]"
+            }`}
+          >
             {!recordedBlob ? (
               <>
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-xs font-medium text-[#A1A7B3]">
-                    {isRecording ? "Recording microphone..." : "Ready to record"}
+                    {isRecording
+                      ? "Recording microphone..."
+                      : isDraggingFile
+                        ? "Drop MP3 or audio file here"
+                        : "Ready to record or drop an MP3 file"}
                   </span>
                   <span className="text-xs font-mono tabular-nums text-[#ECEDF0]">
                     {formatTime(elapsedSeconds)} / 0:30
@@ -469,7 +547,7 @@ export function VoiceCloneUpload({
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="audio/*"
+                      accept=".mp3,audio/mpeg,audio/mp3,.wav,.m4a,.ogg,.webm,.flac,audio/*"
                       onChange={handleFileUpload}
                       className="hidden"
                     />
@@ -480,10 +558,13 @@ export function VoiceCloneUpload({
                       className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#2A2D35] bg-[#1B1D22] text-[#A1A7B3] hover:text-[#ECEDF0] hover:bg-[#24272E] disabled:opacity-40 transition-colors whitespace-nowrap"
                     >
                       <Upload className="w-3.5 h-3.5" />
-                      <span>Upload Audio Clip</span>
+                      <span>Upload MP3 / Audio</span>
                     </button>
                   </div>
                 </div>
+                <p className="text-[11px] text-[#717784]">
+                  Supports MP3, WAV, M4A, OGG, FLAC, and WebM files up to 15 MB.
+                </p>
               </>
             ) : (
               <>
@@ -491,6 +572,12 @@ export function VoiceCloneUpload({
                   <audio
                     ref={previewAudioRef}
                     src={previewUrl}
+                    onLoadedMetadata={(e) => {
+                      const d = e.currentTarget.duration;
+                      if (Number.isFinite(d) && d > 0 && sampleDuration === 0) {
+                        setSampleDuration(d);
+                      }
+                    }}
                     onEnded={() => setIsPlayingPreview(false)}
                     onPause={() => setIsPlayingPreview(false)}
                     onPlay={() => setIsPlayingPreview(true)}
@@ -498,10 +585,17 @@ export function VoiceCloneUpload({
                 )}
 
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-semibold text-[#ECEDF0]">
-                    Voice Sample Captured
-                  </span>
-                  <span className="text-xs font-mono tabular-nums text-[#717784]">
+                  <div className="min-w-0 flex items-center gap-2">
+                    <span className="text-xs font-semibold text-[#ECEDF0] truncate">
+                      {uploadedFileName || "Voice Sample Captured"}
+                    </span>
+                    {recordedBlob && isMp3FileOrBlob(recordedBlob, uploadedFileName || undefined) && (
+                      <span className="text-[10px] font-mono font-medium text-[#E09F3E] shrink-0">
+                        MP3
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-xs font-mono tabular-nums text-[#717784] shrink-0">
                     {formatTime(sampleDuration)}
                   </span>
                 </div>
@@ -543,7 +637,7 @@ export function VoiceCloneUpload({
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#2A2D35] bg-[#1B1D22] text-[#A1A7B3] hover:text-[#ECEDF0] hover:bg-[#24272E] shrink-0"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Re-record</span>
+                    <span>{sampleSource === "upload" ? "Change File" : "Re-record"}</span>
                   </button>
                 </div>
               </>
